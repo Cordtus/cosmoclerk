@@ -1273,13 +1273,9 @@ pub async fn handle_ibc_channel(
 fn asset_label_for_denom(assets: Option<&AssetList>, denom: &str) -> Option<String> {
     let asset = assets?.assets.iter().find(|asset| {
         asset.base == denom
-            || asset
-                .denom_units
-                .iter()
-                .any(|denom_unit| {
-                    denom_unit.denom == denom
-                        || denom_unit.aliases.iter().any(|alias| alias == denom)
-                })
+            || asset.denom_units.iter().any(|denom_unit| {
+                denom_unit.denom == denom || denom_unit.aliases.iter().any(|alias| alias == denom)
+            })
     })?;
 
     [&asset.symbol, &asset.name, &asset.display]
