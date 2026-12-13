@@ -476,15 +476,35 @@ mod unit_tests {
         assert!(formatted.contains("*Balances for* `osmo1wev8ptzj27aueu0...`"));
         // Pretty label with the full copyable denom shown alongside
         assert!(formatted.contains(
-            "*LOKI* (`ibc/23B7FFE8D1673E1EBF05AB02000E23E6077967B79547A3733B60AE4ED62C4D32`)"
+            "*LOKI* \\(`ibc/23B7FFE8D1673E1EBF05AB02000E23E6077967B79547A3733B60AE4ED62C4D32`\\)"
         ));
         assert!(formatted.contains("Amount: `10,000,000`"));
         assert!(formatted.contains("IBC Path: `transfer/channel-123/transfer/channel-42`"));
         assert!(formatted.contains("Base Denom: `loki`"));
-        assert!(formatted
-            .contains("*SPICE* (`factory/osmo1n6asrjy9754q8y9jsxqf557zmsv3s3xa5m9eg5/uspice`)"));
+        assert!(formatted.contains(
+            "*SPICE* \\(`factory/osmo1n6asrjy9754q8y9jsxqf557zmsv3s3xa5m9eg5/uspice`\\)"
+        ));
         assert!(formatted.contains("Amount: `999,999`"));
         assert_eq!(formatted.matches("\\-\\-\\-").count(), 1);
         assert!(formatted.contains("_Showing first 100 assets; more balances are available\\._"));
+    }
+
+    #[test]
+    fn test_wallet_balance_label_without_pretty_name_shows_full_denom() {
+        let balances = vec![WalletBalance {
+            balance: Balance {
+                denom: "uosmo".to_string(),
+                amount: "123".to_string(),
+            },
+            ibc_trace: None,
+            asset_label: None,
+        }];
+
+        let formatted =
+            format_wallet_balances("osmo1wev8ptzj27aueu0abc", "osmosis", &balances, true);
+
+        // No pretty label: the full denom stands alone, with no parenthesized pair.
+        assert!(formatted.contains("*uosmo*"));
+        assert!(!formatted.contains("\\("));
     }
 }

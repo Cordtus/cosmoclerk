@@ -318,18 +318,6 @@ async fn update_chain_selection(
     Ok(())
 }
 
-// Helper function to send a message from a callback query (for errors)
-async fn send_callback_message(
-    bot: &Bot,
-    q: &CallbackQuery,
-    text: String,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    if let Some(Message { chat, .. }) = &q.message {
-        bot.send_message(chat.id, text).await?;
-    }
-    Ok(())
-}
-
 // Helper function to edit a message with markup from a callback query
 async fn edit_callback_message_with_markup(
     bot: &Bot,
@@ -594,9 +582,9 @@ pub async fn handle_chain_action(
                 // Delete the menu with effect
                 if let Some(Message { id, chat, .. }) = &q.message {
                     delete_message_with_effect(&bot, chat.id, *id).await?;
+                    // Send info as new message
+                    show_chain_info(&bot, chat.id, &cache, &chain).await?;
                 }
-                // Send info as new message
-                show_chain_info(&bot, &q, &cache, &chain).await?;
                 // Show menu again after displaying info
                 let new_menu_id = show_chain_menu(&bot, &q, &chain).await?;
                 dialogue
@@ -610,9 +598,9 @@ pub async fn handle_chain_action(
                 // Delete the menu with effect
                 if let Some(Message { id, chat, .. }) = &q.message {
                     delete_message_with_effect(&bot, chat.id, *id).await?;
+                    // Send info as new message
+                    show_peer_nodes(&bot, chat.id, &cache, &chain).await?;
                 }
-                // Send info as new message
-                show_peer_nodes(&bot, &q, &cache, &chain).await?;
                 // Show menu again after displaying info
                 let new_menu_id = show_chain_menu(&bot, &q, &chain).await?;
                 dialogue
@@ -626,9 +614,9 @@ pub async fn handle_chain_action(
                 // Delete the menu with effect
                 if let Some(Message { id, chat, .. }) = &q.message {
                     delete_message_with_effect(&bot, chat.id, *id).await?;
+                    // Send info as new message
+                    show_endpoints(&bot, chat.id, &cache, &chain).await?;
                 }
-                // Send info as new message
-                show_endpoints(&bot, &q, &cache, &chain).await?;
                 // Show menu again after displaying info
                 let new_menu_id = show_chain_menu(&bot, &q, &chain).await?;
                 dialogue
@@ -642,9 +630,9 @@ pub async fn handle_chain_action(
                 // Delete the menu with effect
                 if let Some(Message { id, chat, .. }) = &q.message {
                     delete_message_with_effect(&bot, chat.id, *id).await?;
+                    // Send info as new message
+                    show_explorers(&bot, chat.id, &cache, &chain).await?;
                 }
-                // Send info as new message
-                show_explorers(&bot, &q, &cache, &chain).await?;
                 // Show menu again after displaying info
                 let new_menu_id = show_chain_menu(&bot, &q, &chain).await?;
                 dialogue
@@ -779,7 +767,7 @@ pub async fn handle_chain_action(
 
 async fn show_chain_info(
     bot: &Bot,
-    q: &CallbackQuery,
+    chat: ChatId,
     cache: &Arc<RegistryCache>,
     chain: &str,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -850,17 +838,31 @@ async fn show_chain_info(
 
         // Append chain description if available
         if !chain_info.description.is_empty() {
+            // ponytail: cap registry text so the message stays under Telegram's 4096 limit
+            let description: String = chain_info.description.chars().take(1000).collect();
             message.push_str(&format!(
                 "\n\n*Description*\n{}",
-                escape_markdown(&chain_info.description)
+                escape_markdown(&description)
             ));
         }
 
         // Append snapshot providers if available (only those currently online)
         if !chain_info.snapshots.is_empty() {
+            // ponytail: 2xx probe heuristic; providers that block bots return 403 and stay hidden
+            let client = reqwest::Client::new();
+            let probes: Vec<_> = chain_info
+                .snapshots
+                .iter()
+                .take(5)
+                .map(|snapshot| {
+                    let url = snapshot.url.clone();
+                    let client = client.clone();
+                    tokio::spawn(async move { snapshot_provider_online(&client, &url).await })
+                })
+                .collect();
             let mut online = Vec::new();
-            for snapshot in chain_info.snapshots.iter().take(5) {
-                if snapshot_provider_online(&snapshot.url).await {
+            for (snapshot, probe) in chain_info.snapshots.iter().take(5).zip(probes) {
+                if probe.await.unwrap_or(false) {
                     online.push(snapshot);
                 }
             }
@@ -890,13 +892,12 @@ async fn show_chain_info(
         }
 
         // Send as new message instead of editing
-        if let Some(Message { chat, .. }) = &q.message {
-            bot.send_message(chat.id, message)
-                .parse_mode(ParseMode::MarkdownV2)
-                .await?;
-        }
+        bot.send_message(chat, message)
+            .parse_mode(ParseMode::MarkdownV2)
+            .await?;
     } else {
-        send_callback_message(bot, q, format!("Chain {} not found", chain)).await?;
+        bot.send_message(chat, format!("Chain {} not found", chain))
+            .await?;
     }
 
     Ok(())
@@ -904,7 +905,7 @@ async fn show_chain_info(
 
 async fn show_peer_nodes(
     bot: &Bot,
-    q: &CallbackQuery,
+    chat: ChatId,
     cache: &Arc<RegistryCache>,
     chain: &str,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -934,13 +935,12 @@ async fn show_peer_nodes(
         }
 
         // Send as new message instead of editing
-        if let Some(Message { chat, .. }) = &q.message {
-            bot.send_message(chat.id, message)
-                .parse_mode(ParseMode::MarkdownV2)
-                .await?;
-        }
+        bot.send_message(chat, message)
+            .parse_mode(ParseMode::MarkdownV2)
+            .await?;
     } else {
-        send_callback_message(bot, q, format!("Chain {} not found", chain)).await?;
+        bot.send_message(chat, format!("Chain {} not found", chain))
+            .await?;
     }
 
     Ok(())
@@ -948,7 +948,7 @@ async fn show_peer_nodes(
 
 async fn show_endpoints(
     bot: &Bot,
-    q: &CallbackQuery,
+    chat: ChatId,
     cache: &Arc<RegistryCache>,
     chain: &str,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -1015,13 +1015,12 @@ async fn show_endpoints(
         }
 
         // Send as new message instead of editing
-        if let Some(Message { chat, .. }) = &q.message {
-            bot.send_message(chat.id, message)
-                .parse_mode(ParseMode::MarkdownV2)
-                .await?;
-        }
+        bot.send_message(chat, message)
+            .parse_mode(ParseMode::MarkdownV2)
+            .await?;
     } else {
-        send_callback_message(bot, q, format!("Chain {} not found", chain)).await?;
+        bot.send_message(chat, format!("Chain {} not found", chain))
+            .await?;
     }
 
     Ok(())
@@ -1029,7 +1028,7 @@ async fn show_endpoints(
 
 async fn show_explorers(
     bot: &Bot,
-    q: &CallbackQuery,
+    chat: ChatId,
     cache: &Arc<RegistryCache>,
     chain: &str,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -1048,13 +1047,12 @@ async fn show_explorers(
         }
 
         // Send as new message instead of editing
-        if let Some(Message { chat, .. }) = &q.message {
-            bot.send_message(chat.id, message)
-                .parse_mode(ParseMode::MarkdownV2)
-                .await?;
-        }
+        bot.send_message(chat, message)
+            .parse_mode(ParseMode::MarkdownV2)
+            .await?;
     } else {
-        send_callback_message(bot, q, format!("Chain {} not found", chain)).await?;
+        bot.send_message(chat, format!("Chain {} not found", chain))
+            .await?;
     }
 
     Ok(())
@@ -1681,93 +1679,7 @@ pub async fn handle_text(
 
                         match action {
                             "chain_info" => {
-                                let chain_data = cache.get_chain(&chain).await?;
-                                let assets_data = cache.get_assets(&chain).await?;
-
-                                if let (Some(chain_info), Some(assets)) = (chain_data, assets_data)
-                                {
-                                    let base_denom = chain_info
-                                        .staking
-                                        .staking_tokens
-                                        .first()
-                                        .map(|t| t.denom.as_str())
-                                        .unwrap_or("Unknown");
-
-                                    let decimals = assets
-                                        .assets
-                                        .first()
-                                        .and_then(|a| a.denom_units.last())
-                                        .map(|d| d.exponent.to_string())
-                                        .unwrap_or_else(|| "Unknown".to_string());
-
-                                    let rpc = first_endpoint_address(&chain_info.apis.rpc);
-                                    let rest = first_endpoint_address(&chain_info.apis.rest);
-
-                                    let grpc = find_healthy_grpc_endpoint(&chain_info.apis.grpc)
-                                        .await
-                                        .unwrap_or_else(|| "Unknown".to_string());
-
-                                    let explorer = chain_info
-                                        .explorers
-                                        .first()
-                                        .map(|e| e.url.as_str())
-                                        .unwrap_or("Unknown");
-
-                                    // User-visible status queries should use gRPC; RPC/REST endpoints are displayed only.
-                                    let abci_info = if grpc != "Unknown" {
-                                        query_abci_info_grpc(&grpc).await
-                                    } else {
-                                        None
-                                    };
-
-                                    let mut message = format!(
-                                        "🔗 *{}*\n\n\
-                                        Chain ID: `{}`\n\
-                                        Chain Name: `{}`\n\
-                                        RPC: `{}`\n\
-                                        REST: `{}`\n\
-                                        GRPC: `{}`\n\
-                                        Address Prefix: `{}`\n\
-                                        Base Denom: `{}`\n\
-                                        Cointype: `{}`\n\
-                                        Decimals: `{}`\n\
-                                        Block Explorer: `{}`",
-                                        escape_markdown(&chain_info.pretty_name),
-                                        escape_markdown(&chain_info.chain_id),
-                                        escape_markdown(&chain_info.chain_name),
-                                        escape_markdown(&rpc),
-                                        escape_markdown(&rest),
-                                        escape_markdown(&grpc),
-                                        escape_markdown(&chain_info.bech32_prefix),
-                                        escape_markdown(base_denom),
-                                        chain_info.slip44,
-                                        decimals,
-                                        escape_markdown(explorer)
-                                    );
-
-                                    // Append ABCI info if available
-                                    if let Some(info) = abci_info {
-                                        message.push_str(&format!(
-                                            "\n\n*Node Status*\n\
-                                            Version: `{}`\n\
-                                            Latest Block: `{}`\n\
-                                            App Hash: `{}`",
-                                            escape_markdown(&info.version),
-                                            escape_markdown(&info.last_block_height),
-                                            escape_markdown(&info.last_block_app_hash)
-                                        ));
-                                    }
-
-                                    bot.send_message(msg.chat.id, message)
-                                        .parse_mode(ParseMode::MarkdownV2)
-                                        .await?;
-                                } else {
-                                    bot.send_message(
-                                        msg.chat.id,
-                                        format!("Chain {} not found", chain),
-                                    )
-                                    .await?;
-                                }
+                                show_chain_info(&bot, msg.chat.id, &cache, &chain).await?;
                                 // Show menu again
                                 let new_menu_id = send_chain_menu(&bot, &msg, &chain).await?;
                                 dialogue
@@ -1778,45 +1690,7 @@ pub async fn handle_text(
                                     .await?;
                             }
                             "peer_nodes" => {
-                                // Show peer nodes directly
-                                let chain_data = cache.get_chain(&chain).await?;
-
-                                if let Some(chain_info) = chain_data {
-                                    let mut message = String::from(
-                                        "*Seed Nodes*\n\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\n",
-                                    );
-
-                                    for seed in chain_info.peers.seeds.iter().take(5) {
-                                        let provider =
-                                            seed.provider.as_deref().unwrap_or("unknown");
-                                        message.push_str(&format!(
-                                            "*{}*:\nid: `{}`\nURL: `{}`\n\n",
-                                            escape_markdown(provider),
-                                            escape_markdown(&seed.id),
-                                            escape_markdown(&seed.address)
-                                        ));
-                                    }
-
-                                    message.push_str("\n*Persistent Peers*\n\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\n");
-
-                                    for peer in chain_info.peers.persistent_peers.iter().take(5) {
-                                        message.push_str(&format!(
-                                            "id: `{}`\nURL: `{}`\n\n",
-                                            escape_markdown(&peer.id),
-                                            escape_markdown(&peer.address)
-                                        ));
-                                    }
-
-                                    bot.send_message(msg.chat.id, message)
-                                        .parse_mode(ParseMode::MarkdownV2)
-                                        .await?;
-                                } else {
-                                    bot.send_message(
-                                        msg.chat.id,
-                                        format!("Chain {} not found", chain),
-                                    )
-                                    .await?;
-                                }
+                                show_peer_nodes(&bot, msg.chat.id, &cache, &chain).await?;
                                 // Show menu again
                                 let new_menu_id = send_chain_menu(&bot, &msg, &chain).await?;
                                 dialogue
@@ -1827,71 +1701,7 @@ pub async fn handle_text(
                                     .await?;
                             }
                             "endpoints" => {
-                                // Show endpoints directly
-                                let chain_data = cache.get_chain(&chain).await?;
-
-                                if let Some(chain_info) = chain_data {
-                                    let mut message = String::from("*RPC*\n\\-\\-\\-\n");
-
-                                    for rpc in chain_info.apis.rpc.iter().take(5) {
-                                        let provider = rpc.provider.as_deref().unwrap_or("unknown");
-                                        message.push_str(&format!(
-                                            "*{}*:\n`{}`\n\n",
-                                            escape_markdown(provider),
-                                            escape_markdown(&rpc.address)
-                                        ));
-                                    }
-
-                                    message.push_str("\n*REST*\n\\-\\-\\-\\-\n");
-
-                                    for rest in chain_info.apis.rest.iter().take(5) {
-                                        let provider =
-                                            rest.provider.as_deref().unwrap_or("unknown");
-                                        message.push_str(&format!(
-                                            "*{}*:\n`{}`\n\n",
-                                            escape_markdown(provider),
-                                            escape_markdown(&rest.address)
-                                        ));
-                                    }
-
-                                    message.push_str("\n*GRPC*\n\\-\\-\\-\\-\n");
-
-                                    for grpc in chain_info.apis.grpc.iter().take(5) {
-                                        let provider =
-                                            grpc.provider.as_deref().unwrap_or("unknown");
-                                        message.push_str(&format!(
-                                            "*{}*:\n`{}`\n\n",
-                                            escape_markdown(provider),
-                                            escape_markdown(&grpc.address)
-                                        ));
-                                    }
-
-                                    if !chain_info.apis.evm_http_jsonrpc.is_empty() {
-                                        message.push_str("\n*EVM RPC*\n\\-\\-\\-\\-\\-\\-\\-\\-\n");
-
-                                        for evm_rpc in
-                                            chain_info.apis.evm_http_jsonrpc.iter().take(5)
-                                        {
-                                            let provider =
-                                                evm_rpc.provider.as_deref().unwrap_or("unknown");
-                                            message.push_str(&format!(
-                                                "*{}*:\n`{}`\n\n",
-                                                escape_markdown(provider),
-                                                escape_markdown(&evm_rpc.address)
-                                            ));
-                                        }
-                                    }
-
-                                    bot.send_message(msg.chat.id, message)
-                                        .parse_mode(ParseMode::MarkdownV2)
-                                        .await?;
-                                } else {
-                                    bot.send_message(
-                                        msg.chat.id,
-                                        format!("Chain {} not found", chain),
-                                    )
-                                    .await?;
-                                }
+                                show_endpoints(&bot, msg.chat.id, &cache, &chain).await?;
                                 // Show menu again
                                 let new_menu_id = send_chain_menu(&bot, &msg, &chain).await?;
                                 dialogue
@@ -1902,30 +1712,7 @@ pub async fn handle_text(
                                     .await?;
                             }
                             "explorers" => {
-                                // Show explorers directly
-                                let chain_data = cache.get_chain(&chain).await?;
-
-                                if let Some(chain_info) = chain_data {
-                                    let mut message = String::from("*Block Explorers*\n\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\\-\n\n");
-
-                                    for explorer in &chain_info.explorers {
-                                        message.push_str(&format!(
-                                            "*{}*:\n`{}`\n\n",
-                                            escape_markdown(&explorer.kind),
-                                            escape_markdown(&explorer.url)
-                                        ));
-                                    }
-
-                                    bot.send_message(msg.chat.id, message)
-                                        .parse_mode(ParseMode::MarkdownV2)
-                                        .await?;
-                                } else {
-                                    bot.send_message(
-                                        msg.chat.id,
-                                        format!("Chain {} not found", chain),
-                                    )
-                                    .await?;
-                                }
+                                show_explorers(&bot, msg.chat.id, &cache, &chain).await?;
                                 // Show menu again
                                 let new_menu_id = send_chain_menu(&bot, &msg, &chain).await?;
                                 dialogue
@@ -2269,7 +2056,7 @@ mod tests {
     }
 
     #[test]
-    fn asset_label_matches_base_denom() {
+    fn test_asset_label_matches_base_denom() {
         let assets = asset_list_with_aliases();
         assert_eq!(
             asset_label_for_denom(Some(&assets), "ibc/ABC").as_deref(),
@@ -2278,7 +2065,7 @@ mod tests {
     }
 
     #[test]
-    fn asset_label_matches_alias() {
+    fn test_asset_label_matches_alias() {
         let assets = asset_list_with_aliases();
         assert_eq!(
             asset_label_for_denom(Some(&assets), "uusdc").as_deref(),
@@ -2287,7 +2074,7 @@ mod tests {
     }
 
     #[test]
-    fn asset_label_returns_none_for_unknown_denom() {
+    fn test_asset_label_returns_none_for_unknown_denom() {
         let assets = asset_list_with_aliases();
         assert_eq!(asset_label_for_denom(Some(&assets), "unknown"), None);
     }

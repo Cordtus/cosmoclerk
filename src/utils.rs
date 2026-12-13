@@ -641,14 +641,11 @@ async fn get_json(client: &reqwest::Client, url: &str) -> anyhow::Result<Value> 
     Ok(response.json().await?)
 }
 
-/// Returns whether a snapshot URL is reachable (returns HTTP 200).
-pub async fn snapshot_provider_online(url: &str) -> bool {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .unwrap_or_default();
+/// Returns whether a snapshot URL responds with a 2xx status.
+pub async fn snapshot_provider_online(client: &reqwest::Client, url: &str) -> bool {
     client
         .get(url)
+        .timeout(std::time::Duration::from_secs(3))
         .send()
         .await
         .map(|response| response.status().is_success())
@@ -873,7 +870,7 @@ pub fn format_wallet_balances(
         } else {
             // Show both the pretty name/symbol and the full copyable denom.
             format!(
-                "*{}* (`{}`)",
+                "*{}* \\(`{}`\\)",
                 escape_markdown(&label),
                 escape_markdown_code(full_denom)
             )

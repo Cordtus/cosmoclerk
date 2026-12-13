@@ -7,6 +7,11 @@ on:
       - main
   workflow_dispatch:
 
+# Fork PRs must not execute unreviewed code on the self-hosted runner.
+# GitHub repo setting "Require approval for all outside collaborators" must stay on.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -14,6 +19,7 @@ jobs:
   rust:
     name: rust checks
     runs-on: [self-hosted, linux, x64, runner-class-cac]
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4

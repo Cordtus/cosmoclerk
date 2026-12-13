@@ -26,6 +26,12 @@ Core bot features:
   - LP incentive gauges and concentrated liquidity incentive records
   - Price info
 
+## Usage
+
+- type `/start` or `/restart` to clear the current session and open the chains menu again
+- type any chain name as labelled on [Cosmos-Chain-Registry](https://github.com/cosmos/chain-registry)
+- choose from one of the menu options
+
 ## Setup
 
 1. Create a `.env` file based on `.env.example`:
@@ -73,7 +79,7 @@ or modules where gRPC is unavailable.
 ## Dependencies
 
 - `teloxide` - Telegram bot framework
-- `chain-registry` - Cosmos chain registry API
+- `cosmos-chain-registry` - Cosmos chain registry API
 - `tokio` - Async runtime
 - `reqwest` - HTTP client
 - `dashmap` - Concurrent hashmap for caching
@@ -100,7 +106,7 @@ process.
 ## Docker
 
 ```dockerfile
-FROM rust:1.75 as builder
+FROM rust:1-bookworm AS builder
 WORKDIR /app
 COPY . .
 RUN cargo build --release
