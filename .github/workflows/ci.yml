@@ -18,7 +18,7 @@ env:
 jobs:
   rust:
     name: rust checks
-    runs-on: [self-hosted, linux, x64, runner-class-cac]
+    runs-on: [self-hosted, linux, x64, nodev2, docker, runner-class-rust]
     timeout-minutes: 30
     steps:
       - name: Checkout
